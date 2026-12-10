@@ -532,10 +532,10 @@
                     pending.add(record.namespace);
                 }
             });
-            setText('epic_page', '匹配中（本地命中 ' + hits + ' / 批量反查 ' + Math.ceil(pending.size / NS_BATCH_SIZE) + ' 批）');
+            setText('epic_page', '命中 ' + hits + ' / 反查 ' + Math.ceil(pending.size / NS_BATCH_SIZE) + ' 批');
             if (pending.size) {
                 let extra = await resolveNamespaces(Array.from(pending), function (done, total) {
-                    setText('epic_page', '匹配中（本地命中 ' + hits + ' / 批量反查 ' + done + '/' + total + ' 批）');
+                    setText('epic_page', '命中 ' + hits + ' / 反查 ' + done + '/' + total + ' 批');
                 });
                 extra.forEach(function (key) { owned.add(key); });
             }
@@ -549,7 +549,7 @@
         };
         eie.prototype.loadSyncUI = function () {
             let _this = this;
-            GM_addStyle('.row-fluid {display: flex; flex-wrap: wrap; justify-content: space-between;} .row-fluid:before, .row-fluid:after {display: none !important;} .span6 {margin-left: 0px !important;}');
+            GM_addStyle('.row-fluid {display: flex; flex-wrap: wrap; justify-content: space-between;} .row-fluid:before, .row-fluid:after {display: none !important;} .span6 {margin-left: 0px !important;} #epic_page {font-size: 14px;}');
             let newspan = document.createElement('div');
             newspan.className = 'span6';
             newspan.innerHTML = '<h3>正在读取你的 Epic 游戏库 <span id="epic_page">第 1 页</span></h3><div id="epic_before" class="progress progress-success progress-striped active"><div style="width: 100%;" class="bar"></div></div><div id="epic_after" style="display: none;" class="alert alert-success"><strong>成功读取并记录了 <span id="epic_num">0</span> 个条目，匹配成功 <span id="epic_num_success">0</span> 个条目</strong></div>';
