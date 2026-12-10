@@ -25,7 +25,6 @@ query catalogQuery($locale: String, $count: Int, $start: Int, $country: String!,
         id
         namespace
         offerType
-        urlSlug
         items {
           id
           namespace
@@ -109,8 +108,8 @@ def to_sets(data):
     return result
 
 
-class GraphQLQueryError(RuntimeError):
-    """A GraphQL-level error that a retry will not fix."""
+class PermanentError(RuntimeError):
+    """An error that a retry will not fix."""
 
 
 def graphql(query, variables):
@@ -128,14 +127,16 @@ def graphql(query, variables):
                 verify=False,
                 timeout=60,
             )
-            if response.status_code >= 400:
+            if response.status_code == 429 or response.status_code >= 500:
                 raise RuntimeError(f"HTTP {response.status_code}")
+            if response.status_code >= 400:
+                raise PermanentError(f"HTTP {response.status_code}")
             payload = response.json()
             if payload.get("errors") and not payload.get("data"):
                 message = payload["errors"][0].get("message", "GraphQL error")
-                raise GraphQLQueryError(message)
+                raise PermanentError(message)
             return payload
-        except GraphQLQueryError:
+        except PermanentError:
             raise
         except Exception as error:  # noqa: BLE001 - retry transport and HTTP errors
             last_error = error
@@ -173,23 +174,13 @@ def bundle_variant(key):
     return "bundles/" + key[len("p/"):] if key.startswith("p/") else key
 
 
-def offer_id_of(mapping):
-    nested = mapping.get("mappings")
-    if isinstance(nested, dict):
-        return nested.get("offerId")
-    if isinstance(nested, list):
-        for item in nested:
-            if isinstance(item, dict) and item.get("offerId"):
-                return item["offerId"]
-    return None
-
-
 def extract_element(element, offerid_map, item_map, namespace_map):
     """Extract offer/item/namespace mappings from one searchStore element."""
     if not isinstance(element, dict):
         return
     namespace = element.get("namespace")
     offer_type = element.get("offerType")
+    is_bundle = offer_type in ("BUNDLE", "DYNAMIC_BUNDLE")
     offer_mappings = element.get("offerMappings") or []
     catalog_mappings = (element.get("catalogNs") or {}).get("mappings") or []
     if not isinstance(catalog_mappings, list):
@@ -200,7 +191,7 @@ def extract_element(element, offerid_map, item_map, namespace_map):
         key = to_canonical(mapping.get("pageSlug"), mapping.get("pageType"))
         if key:
             slugs.add(key)
-    if not slugs and offer_type in ("BASE_GAME", "BUNDLE", "DYNAMIC_BUNDLE"):
+    if not slugs and (offer_type == "BASE_GAME" or is_bundle):
         for mapping in catalog_mappings:
             if mapping.get("pageType") in ("productHome", "bundle", "offer"):
                 key = to_canonical(mapping.get("pageSlug"), mapping.get("pageType"))
@@ -208,13 +199,14 @@ def extract_element(element, offerid_map, item_map, namespace_map):
                     slugs.add(key)
     if not slugs:
         return
-    if offer_type in ("BUNDLE", "DYNAMIC_BUNDLE"):
+    if is_bundle:
         slugs |= {bundle_variant(key) for key in slugs}
 
     if element.get("id"):
         offerid_map.setdefault(element["id"], set()).update(slugs)
     for mapping in catalog_mappings:
-        offer_id = offer_id_of(mapping)
+        nested = mapping.get("mappings")
+        offer_id = nested.get("offerId") if isinstance(nested, dict) else None
         if offer_id:
             key = to_canonical(mapping.get("pageSlug"), mapping.get("pageType"))
             if key:
@@ -231,12 +223,12 @@ def extract_element(element, offerid_map, item_map, namespace_map):
             key = to_canonical(mapping.get("pageSlug"), mapping.get("pageType"))
             if key:
                 keys.add(key)
-    if offer_type in ("BASE_GAME", "BUNDLE", "DYNAMIC_BUNDLE"):
+    if offer_type == "BASE_GAME" or is_bundle:
         for mapping in offer_mappings:
             key = to_canonical(mapping.get("pageSlug"), mapping.get("pageType"))
             if key:
                 keys.add(key)
-    if offer_type in ("BUNDLE", "DYNAMIC_BUNDLE"):
+    if is_bundle:
         keys |= {bundle_variant(key) for key in keys}
     if keys:
         namespace_map.setdefault(namespace, set()).update(keys)

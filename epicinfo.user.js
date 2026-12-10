@@ -102,9 +102,8 @@
             if (!force && cached && Date.now() - (cached.updatedAt || 0) < 24 * 3600 * 1000) {
                 return Promise.resolve(cached.data);
             }
-            var fallback = cached ? cached.data : {};
             var trySource = function (index) {
-                if (index >= DICT_SOURCES.length) return Promise.resolve(fallback);
+                if (index >= DICT_SOURCES.length) return Promise.resolve(cached ? cached.data : {});
                 return new Promise(function (resolve) {
                     var headers = {};
                     if (cached && cached.etag) headers['If-None-Match'] = cached.etag;
@@ -308,7 +307,6 @@
     // ---- core:end ----
 
     var SYNC_KEY = 'epic_sync_v2';
-    var FORCE_KEY = 'epic_force_sync_v2';
 
     function isSyncPage() {
         var url = location.origin + location.pathname;
@@ -334,17 +332,20 @@
             } catch (error) {
                 legacy = [];
             }
+            legacy = Array.isArray(legacy) ? legacy : [];
             state = {
                 lastOrderId: null,
                 offerIds: [],
                 namespaces: [],
-                ownedKeys: Array.isArray(legacy) ? legacy : [],
+                ownedKeys: legacy,
+                legacyKeys: legacy,
                 updatedAt: 0
             };
         }
         state.offerIds = Array.isArray(state.offerIds) ? state.offerIds : [];
         state.namespaces = Array.isArray(state.namespaces) ? state.namespaces : [];
         state.ownedKeys = Array.isArray(state.ownedKeys) ? state.ownedKeys : [];
+        state.legacyKeys = Array.isArray(state.legacyKeys) ? state.legacyKeys : [];
         return state;
     }
 
@@ -428,7 +429,7 @@
             var result = await collectOrders(force);
             setText('epic_page', '读取字典');
             var dicts = await loadDicts(['namespace', 'offerid', 'patch'], false);
-            var owned = toKeySet(result.state.ownedKeys);
+            var owned = toKeySet(result.state.ownedKeys.concat(result.state.legacyKeys));
             var pending = new Set();
             var hits = 0;
             result.offerIds.forEach(function (offerId) {
@@ -468,19 +469,13 @@
         }
     }
 
-    function loadWebsite() {
-        var owned = toKeySet(readSyncState().ownedKeys);
-        if (!owned.size) return;
-        highlightLinks(owned);
-    }
-
     if (typeof GM_registerMenuCommand === 'function') {
         GM_registerMenuCommand('强制全量重新同步', function () {
+            GM_deleteValue(NS_CACHE_KEY);
             if (isSyncPage()) {
                 runSync(true);
             } else {
-                GM_setValue(FORCE_KEY, '1');
-                GM_openInTab('https://steamdb.keylol.com/sync', false);
+                GM_openInTab('https://steamdb.keylol.com/sync#epic_force=1', false);
             }
         });
     }
@@ -502,12 +497,11 @@
                 trashHandler.call(trash);
             };
         }
-        var force = GM_getValue(FORCE_KEY, '') === '1';
-        if (force) GM_deleteValue(FORCE_KEY);
-        runSync(force);
+        runSync(/#epic_force=1(?:&|$)/.test(location.hash));
     } else if (isOrderPopup()) {
         alert('该弹出页面用于解决同步错误。\n请在页面完整打开后，刷新同步页面。');
     } else {
-        loadWebsite();
+        var owned = toKeySet(readSyncState().ownedKeys);
+        if (owned.size) highlightLinks(owned);
     }
 })();

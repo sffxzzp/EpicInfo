@@ -35,7 +35,7 @@ jobs:
             if not isinstance(after, dict) or not after:
                 sys.exit(f"{path}: empty or not a JSON object")
             try:
-                before = json.loads(subprocess.check_output(["git", "show", f"HEAD:{path}"]))
+                before = json.loads(subprocess.check_output(["git", "show", f"HEAD:{path}"], stderr=subprocess.DEVNULL))
             except subprocess.CalledProcessError:
                 before = {}
             if before and len(after) < len(before) * 0.95:

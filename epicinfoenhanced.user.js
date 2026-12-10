@@ -102,9 +102,8 @@
             if (!force && cached && Date.now() - (cached.updatedAt || 0) < 24 * 3600 * 1000) {
                 return Promise.resolve(cached.data);
             }
-            var fallback = cached ? cached.data : {};
             var trySource = function (index) {
-                if (index >= DICT_SOURCES.length) return Promise.resolve(fallback);
+                if (index >= DICT_SOURCES.length) return Promise.resolve(cached ? cached.data : {});
                 return new Promise(function (resolve) {
                     var headers = {};
                     if (cached && cached.etag) headers['If-None-Match'] = cached.etag;
@@ -308,44 +307,22 @@
     // ---- core:end ----
 
     var TOKEN_MARGIN = 10 * 60 * 1000;
-    var FORCE_KEY = 'eie_force_refresh_v1';
 
-    var util = (function () {
-        function util() {}
-        util.xhr = function (xhrData) {
-            return new Promise(function(resolve, reject) {
-                GM_xmlhttpRequest({
-                    method: xhrData.method || "get",
-                    url: xhrData.url,
-                    data: xhrData.data,
-                    headers: xhrData.headers || {},
-                    responseType: xhrData.type || "",
-                    timeout: xhrData.timeout || 3e5,
-                    onload: function onload(res) {
-                        return resolve({ response: res, body: res.response });
-                    },
-                    onerror: reject,
-                    ontimeout: reject
-                });
+    function xhr(data) {
+        return new Promise(function (resolve, reject) {
+            GM_xmlhttpRequest({
+                method: data.method || 'GET',
+                url: data.url,
+                data: data.data,
+                headers: data.headers || {},
+                responseType: data.type || '',
+                timeout: data.timeout || 3e5,
+                onload: function (response) { resolve(response.response); },
+                onerror: reject,
+                ontimeout: reject
             });
-        };
-        util.createElement = function (data) {
-            var node;
-            if (data.node) {
-                node = document.createElement(data.node);
-                if (data.content) {this.setElement({node: node, content: data.content});}
-                if (data.html) {node.innerHTML = data.html;}
-            }
-            return node;
-        };
-        util.setElement = function (data) {
-            if (data.node) {
-                for (let name in data.content) {data.node.setAttribute(name, data.content[name]);}
-                if (data.html!=undefined) {data.node.innerHTML = data.html;}
-            }
-        };
-        return util;
-    })();
+        });
+    }
 
     var eie = (function () {
         var eie = function () {};
@@ -378,9 +355,6 @@
             var url = location.origin + location.pathname;
             return url === 'https://steamdb.keylol.com/sync' || url === 'http://steamdb.sinaapp.com/sync';
         };
-        eie.prototype.clearDicts = function () {
-            DICT_NAMES.forEach(function (name) { DictStore.clear(name); });
-        };
         eie.prototype.registerMenu = function () {
             let _this = this;
             if (_this.authCode == null && _this.user == null) {
@@ -408,12 +382,12 @@
                 _this.menu.push(logoutMenuId);
             }
             let refreshMenuId = GM_registerMenuCommand('强制刷新字典与游戏库', function () {
-                _this.clearDicts();
+                DICT_NAMES.forEach(function (name) { DictStore.clear(name); });
+                GM_deleteValue(NS_CACHE_KEY);
                 if (_this.isSyncPage()) {
                     _this.getLibrary(true);
                 } else {
-                    GM_setValue(FORCE_KEY, '1');
-                    GM_openInTab('https://steamdb.keylol.com/sync', false);
+                    GM_openInTab('https://steamdb.keylol.com/sync#epic_force=1', false);
                 }
             });
             _this.menu.push(refreshMenuId);
@@ -438,14 +412,14 @@
         };
         eie.prototype.loginByAuthCode = async function () {
             if (!this.authCode) { return false; }
-            let data = await util.xhr(this.getLoginReq('authcode')).then(res => res.body).then(res => JSON.parse(res));
+            let data = JSON.parse(await xhr(this.getLoginReq('authcode')));
             if (!data || data.errorCode) { return false; }
             this.setData('user', data);
             return true;
         };
         eie.prototype.loginByRefreshToken = async function () {
             if (!this.user || !this.user.refresh_token) { return false; }
-            let data = await util.xhr(this.getLoginReq('refreshtoken')).then(res => res.body).then(res => JSON.parse(res));
+            let data = JSON.parse(await xhr(this.getLoginReq('refreshtoken')));
             if (!data || data.errorCode) { return false; }
             this.setData('user', data);
             return true;
@@ -480,14 +454,14 @@
             let records = [];
             let start = 0;
             while (true) {
-                let body = await util.xhr({
+                let body = await xhr({
                     timeout: 20000,
                     url: 'https://entitlement-public-service-prod08.ol.epicgames.com/entitlement/api/account/' + encodeURIComponent(this.user.account_id) + '/entitlements?count=5000&start=' + start,
                     headers: {
                         Authorization: `${this.user.token_type} ${this.user.access_token}`,
                         'User-Agent': this.ua,
                     },
-                }).then(res => res.body);
+                });
                 let list = JSON.parse(body);
                 if (!Array.isArray(list) || !list.length) { break; }
                 list.forEach(function (ent) {
@@ -520,7 +494,7 @@
                 let page = 0;
                 let cursor = null;
                 do {
-                    let data = await util.xhr(_this.getLibraryReq(cursor)).then(res => res.body).then(res => JSON.parse(res));
+                    let data = JSON.parse(await xhr(_this.getLibraryReq(cursor)));
                     if (!data || !Array.isArray(data.records)) { throw new Error('library unavailable'); }
                     data.records.forEach(function (app) {
                         addRecord(app.catalogItemId, app.namespace);
@@ -542,7 +516,6 @@
                 // entitlement lookup is optional; keep the library-service result
             }
             setText('epic_num', records.length);
-            setText('epic_num_success', '0');
             setText('epic_page', '读取字典');
             let dicts = await loadDicts(['namespace', 'item', 'patch'], forceDict);
             let owned = toKeySet(_this.library);
@@ -577,7 +550,9 @@
         eie.prototype.loadSyncUI = function () {
             let _this = this;
             GM_addStyle('.row-fluid {display: flex; flex-wrap: wrap; justify-content: space-between;} .row-fluid:before, .row-fluid:after {display: none !important;} .span6 {margin-left: 0px !important;}');
-            let newspan = util.createElement({node: 'div', content: {class: 'span6'}, html: '<h3>正在读取你的 Epic 游戏库 <span id="epic_page">第 1 页</span></h3><div id="epic_before" class="progress progress-success progress-striped active"><div style="width: 100%;" class="bar"></div></div><div id="epic_after" style="display: none;" class="alert alert-success"><strong>成功读取并记录了 <span id="epic_num">0</span> 个条目，匹配成功 <span id="epic_num_success">0</span> 个条目</strong></div>'});
+            let newspan = document.createElement('div');
+            newspan.className = 'span6';
+            newspan.innerHTML = '<h3>正在读取你的 Epic 游戏库 <span id="epic_page">第 1 页</span></h3><div id="epic_before" class="progress progress-success progress-striped active"><div style="width: 100%;" class="bar"></div></div><div id="epic_after" style="display: none;" class="alert alert-success"><strong>成功读取并记录了 <span id="epic_num">0</span> 个条目，匹配成功 <span id="epic_num_success">0</span> 个条目</strong></div>';
             let host = document.getElementById('withScript');
             if (host) { host.appendChild(newspan); }
             let reset = document.querySelector('#reset');
@@ -597,9 +572,7 @@
             this.registerMenu();
             if (this.isSyncPage()) {
                 this.loadSyncUI();
-                var force = GM_getValue(FORCE_KEY, '') === '1';
-                if (force) GM_deleteValue(FORCE_KEY);
-                this.getLibrary(force);
+                this.getLibrary(/#epic_force=1(?:&|$)/.test(location.hash));
             } else {
                 this.load();
             }
