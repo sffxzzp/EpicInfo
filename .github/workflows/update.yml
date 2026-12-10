@@ -2,7 +2,7 @@ name: Update
 
 on:
   schedule:
-    - cron: '0 16 */3 * *'
+    - cron: '0 16 */8 * *'
   workflow_dispatch:
 
 jobs:
