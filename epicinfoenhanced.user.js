@@ -403,7 +403,7 @@
                 },
             };
             if (type == 'authcode') {
-                data.data = `grant_type=authorization_code&code=${this.authCode}&token_type=eg1`;
+                data.data = `grant_type=authorization_code&code=${encodeURIComponent(this.authCode)}&token_type=eg1`;
             }
             if (type == 'refreshtoken') {
                 data.data = `grant_type=refresh_token&refresh_token=${encodeURIComponent(this.user.refresh_token)}&token_type=eg1`;
@@ -493,7 +493,12 @@
             try {
                 let page = 0;
                 let cursor = null;
+                let seenCursors = new Set();
                 do {
+                    if (cursor) {
+                        if (seenCursors.has(cursor)) { break; }
+                        seenCursors.add(cursor);
+                    }
                     let data = JSON.parse(await xhr(_this.getLibraryReq(cursor)));
                     if (!data || !Array.isArray(data.records)) { throw new Error('library unavailable'); }
                     data.records.forEach(function (app) {

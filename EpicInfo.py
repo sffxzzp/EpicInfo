@@ -17,7 +17,7 @@ log = logging.getLogger("epicinfo")
 GRAPHQL_URL = "https://store.epicgames.com/graphql"
 PRODUCT_MAPPING_URL = "https://store-content.ak.epicgames.com/api/content/productmapping"
 CATEGORIES = ["games/edition/base", "games/edition", "bundles", "addons", "freegames", ""]
-PAGE_SIZE = 500
+PAGE_SIZE = 40  # Epic caps searchStore count at 40 per request.
 RETRY_DELAYS = (5, 15, 30)
 
 QUERY = """
@@ -219,9 +219,11 @@ def extract_element(element, offerid_map, item_map, namespace_map):
             key = to_canonical(mapping.get("pageSlug"), mapping.get("pageType"))
             if key:
                 offerid_map.setdefault(offer_id, set()).add(key)
-    for sub_item in element.get("items") or []:
-        if sub_item.get("id"):
-            item_map.setdefault(sub_item["id"], set()).update(slugs)
+    # A bundle's components belong to their own pages, not the bundle page.
+    if not is_bundle:
+        for sub_item in element.get("items") or []:
+            if sub_item.get("id"):
+                item_map.setdefault(sub_item["id"], set()).update(slugs)
 
     if not namespace:
         return
@@ -315,6 +317,7 @@ def main():
     namespace_fresh = {}
     offerid_fresh = {}
     item_fresh = {}
+    failed = []
 
     for category in CATEGORIES:
         label = category or "(all)"
@@ -324,11 +327,15 @@ def main():
             elements = fetch_category(category)
         except RuntimeError as error:
             log.warning("skip category %s: %s", label, error)
+            failed.append(label)
             continue
         log.info("category %s: %d elements in %.1fs", label, len(elements), time.monotonic() - category_started)
         for element in elements:
             extract_element(element, offerid_fresh, item_fresh, namespace_fresh)
         time.sleep(1)
+
+    if failed:
+        raise SystemExit("category fetch failed: " + ", ".join(failed))
 
     merge_namespace(namespace_store, namespace_fresh)
     merge_sets(offerid_store, offerid_fresh)
