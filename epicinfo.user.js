@@ -19,7 +19,7 @@
 // @version      2.00
 // @connect      www.epicgames.com
 // @connect      accounts.epicgames.com
-// @connect      cdn.jsdelivr.net
+// @connect      fastly.jsdelivr.net
 // @connect      raw.githubusercontent.com
 // @connect      launcher.store.epicgames.com
 // @connect      store.epicgames.com
@@ -34,7 +34,7 @@
     // ---- core:start (keep identical in epicinfo.user.js and epicinfoenhanced.user.js) ----
     var DICT_NAMES = ['namespace', 'offerid', 'item', 'patch'];
     var DICT_SOURCES = [
-        'https://cdn.jsdelivr.net/gh/sffxzzp/EpicInfo@main/',
+        'https://fastly.jsdelivr.net/gh/sffxzzp/EpicInfo@main/',
         'https://raw.githubusercontent.com/sffxzzp/EpicInfo/main/'
     ];
     var GQL_ENDPOINTS = [
@@ -411,6 +411,7 @@
                 }
                 if (!newestOrderId) newestOrderId = order.orderId || null;
                 if (!isCountableOrder(order)) continue;
+                // One order can contain several items.
                 (order.items || []).forEach(function (item) {
                     if (item.offerId) offerIds.add(item.offerId);
                     if (item.namespace) namespaces.add(item.namespace);
