@@ -6,10 +6,13 @@ JSON files and writes compact, deterministic JSON.
 """
 
 import json
+import logging
 import re
 import time
 
 import curl_cffi
+
+log = logging.getLogger("epicinfo")
 
 GRAPHQL_URL = "https://store.epicgames.com/graphql"
 PRODUCT_MAPPING_URL = "https://store-content.ak.epicgames.com/api/content/productmapping"
@@ -91,7 +94,8 @@ def load_json(path):
     try:
         with open(path, encoding="utf-8") as handle:
             data = json.load(handle)
-    except (OSError, ValueError):
+    except (OSError, ValueError) as error:
+        log.warning("cannot read %s: %s", path, error)
         return {}
     return data if isinstance(data, dict) else {}
 
@@ -117,7 +121,9 @@ def graphql(query, variables):
     last_error = None
     for attempt in range(len(RETRY_DELAYS) + 1):
         if attempt:
-            time.sleep(RETRY_DELAYS[attempt - 1])
+            delay = RETRY_DELAYS[attempt - 1]
+            log.warning("retrying in %ss: %s", delay, last_error)
+            time.sleep(delay)
         try:
             response = curl_cffi.post(
                 GRAPHQL_URL,
@@ -147,6 +153,7 @@ def fetch_category(category):
     """Fetch every element of one category. Raises when the shard fails."""
     elements = []
     start = 0
+    label = category or "(all)"
     while True:
         payload = graphql(
             QUERY,
@@ -165,6 +172,7 @@ def fetch_category(category):
         elements.extend(page)
         total = (search.get("paging") or {}).get("total") or 0
         start += len(page)
+        log.info("%s: %d/%d elements", label, start, total or start)
         if not page or start >= total:
             return elements
 
@@ -257,6 +265,7 @@ def merge_sets(store, fresh):
 
 
 def fetch_product_mapping():
+    log.info("fetching productmapping")
     try:
         response = curl_cffi.get(
             PRODUCT_MAPPING_URL,
@@ -265,7 +274,8 @@ def fetch_product_mapping():
             timeout=30,
         )
         data = response.json()
-    except Exception:  # noqa: BLE001 - optional fallback source
+    except Exception as error:  # noqa: BLE001 - optional fallback source
+        log.warning("cannot read productmapping: %s", error)
         return {}
     return data if isinstance(data, dict) else {}
 
@@ -296,6 +306,8 @@ def write_json(path, store):
 
 
 def main():
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
+    started = time.monotonic()
     namespace_store = to_sets(load_json("namespace.json"))
     offerid_store = to_sets(load_json("offerid.json"))
     item_store = to_sets(load_json("item.json"))
@@ -305,12 +317,15 @@ def main():
     item_fresh = {}
 
     for category in CATEGORIES:
+        label = category or "(all)"
+        log.info("fetching %s", label)
+        category_started = time.monotonic()
         try:
             elements = fetch_category(category)
         except RuntimeError as error:
-            print(f"skip category {category or '(all)'}: {error}")
+            log.warning("skip category %s: %s", label, error)
             continue
-        print(f"category {category or '(all)'}: {len(elements)} elements")
+        log.info("category %s: %d elements in %.1fs", label, len(elements), time.monotonic() - category_started)
         for element in elements:
             extract_element(element, offerid_fresh, item_fresh, namespace_fresh)
         time.sleep(1)
@@ -318,8 +333,11 @@ def main():
     merge_namespace(namespace_store, namespace_fresh)
     merge_sets(offerid_store, offerid_fresh)
     merge_sets(item_store, item_fresh)
-    merge_product_mapping(namespace_store, fetch_product_mapping())
+    mapping = fetch_product_mapping()
+    log.info("productmapping: %d namespaces", len(mapping))
+    merge_product_mapping(namespace_store, mapping)
 
+    log.info("writing namespace.json, offerid.json, item.json")
     write_json("namespace.json", namespace_store)
     write_json("offerid.json", offerid_store)
     write_json("item.json", item_store)
@@ -327,9 +345,10 @@ def main():
     polluted = sum(1 for values in namespace_store.values() for key in values if "--" in key)
     total = sum(len(values) for values in namespace_store.values())
     ratio = polluted / total * 100 if total else 0
-    print(f"namespace {len(namespace_store)} entries, {total} keys, {polluted} polluted ({ratio:.1f}%)")
-    print(f"offerid {len(offerid_store)} entries")
-    print(f"item {len(item_store)} entries")
+    log.info("namespace %d entries, %d keys, %d polluted (%.1f%%)", len(namespace_store), total, polluted, ratio)
+    log.info("offerid %d entries", len(offerid_store))
+    log.info("item %d entries", len(item_store))
+    log.info("done in %.1fs", time.monotonic() - started)
 
 
 if __name__ == "__main__":
